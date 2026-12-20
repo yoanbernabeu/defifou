@@ -4,7 +4,7 @@ import { FormError, FormField, fieldClass } from '#/components/form-field'
 import { Button } from '#/components/ui/button'
 import { Card } from '#/components/ui/card'
 import { Input } from '#/components/ui/input'
-import { useCountdown } from '#/components/use-countdown'
+import { clockOf, type ServerClock, useCountdown } from '#/components/use-countdown'
 import { BOOST_DURATIONS, BOOST_REASON_MAX, type BoostKind } from '#/core/boosts'
 import { errorMessage } from '#/lib/app-errors'
 import { childrenQuery } from '#/lib/queries'
@@ -32,16 +32,18 @@ const KIND = {
  * d'office et seuls ses modes sont listés.
  */
 export function BoostPanel({ childId }: { childId?: string }) {
-  const { data } = useQuery(householdBoostsQuery)
+  const query = useQuery(householdBoostsQuery)
+  const { data } = query
+  const clock = clockOf(query)
   const active = (data?.items ?? []).filter((b) => !childId || b.childId === childId)
   return (
     <>
-      {data && active.length > 0 && (
+      {clock && active.length > 0 && (
         <Card className="gap-3 px-5 py-5">
           <h3 className="text-lg font-semibold">{m.boost_active_title()}</h3>
           <ul className="flex flex-col gap-3">
             {active.map((b) => (
-              <ActiveBoost key={b.id} boost={b} serverNow={data.now} />
+              <ActiveBoost key={b.id} boost={b} clock={clock} />
             ))}
           </ul>
         </Card>
@@ -236,10 +238,10 @@ function BoostForm({
   )
 }
 
-function ActiveBoost({ boost, serverNow }: { boost: ActiveBoostView; serverNow: number }) {
+function ActiveBoost({ boost, clock }: { boost: ActiveBoostView; clock: ServerClock }) {
   const refresh = useRefreshBoosts()
   const onEnd = useCallback(() => void refresh(), [refresh])
-  const { label } = useCountdown(boost.endsAt, serverNow, onEnd)
+  const { label } = useCountdown(boost.endsAt, clock, onEnd)
   const stop = useMutation({
     mutationFn: () => stopBoost({ data: { childId: boost.childId, boostId: boost.id } }),
     onSuccess: refresh,

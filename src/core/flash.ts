@@ -50,9 +50,19 @@ export function flashState(
   today: string,
 ): FlashState {
   if (claims.some((c) => c.childId === childId && BLOCKING.has(c.status))) return 'done'
-  if (flash.claimedBy === null) return now < flash.endsAt ? 'open' : 'expired'
-  if (flash.claimedBy !== childId) return 'taken'
-  return flash.claimedDay === today ? 'reserved' : 'expired'
+  // Un autre l'a fini : il est à lui, quelle que soit sa réservation.
+  if (claims.some((c) => BLOCKING.has(c.status))) return 'taken'
+  if (isReservedToday(flash, today)) return flash.claimedBy === childId ? 'reserved' : 'taken'
+  // Pas de réservation, ou une réservation d'un jour passé jamais finie : elle ne bloque plus.
+  return now < flash.endsAt ? 'open' : 'expired'
+}
+
+/**
+ * Réservation encore valable : faite aujourd'hui. Passé minuit, une réservation jamais finie
+ * tombe d'elle-même, et le défi redevient disponible s'il reste du temps.
+ */
+export function isReservedToday(flash: FlashLike, today: string): boolean {
+  return flash.claimedBy !== null && flash.claimedDay === today
 }
 
 /** L'enfant peut-il laisser tomber ce défi ? Seulement s'il l'a réservé et pas encore fini. */

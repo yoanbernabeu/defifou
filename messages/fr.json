@@ -726,5 +726,7 @@
   "card_flash_pending": "{title} : à valider",
   "card_mode": "{mode} · encore {time}",
   "family_actions_label": "Pour toute la famille",
-  "family_action_flash": "Lancer un défi éclair"
+  "family_action_flash": "Lancer un défi éclair",
+  "validation_mode_rocket": "Mode fusée : points ×2",
+  "validation_mode_turtle": "Mode tortue : points ÷2"
 }

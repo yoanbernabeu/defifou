@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { Button } from '#/components/ui/button'
-import { useCountdown } from '#/components/use-countdown'
+import { type ServerClock, useCountdown } from '#/components/use-countdown'
 import { type ChildToday, childTodayKey } from '#/lib/today-queries'
 import { m } from '#/paraglide/messages'
 import { abandonFlash, finishFlash, reserveFlash } from '#/server/flash'
@@ -14,7 +14,7 @@ type Flash = ChildToday['flashes'][number]
  * Défis éclair de l'enfant : ceux qu'il peut réserver (« Je m'en occupe ! », le premier gagne)
  * et ceux qu'il a réservés (« C'est fini ! » ou « Je laisse tomber »).
  */
-export function FlashCards({ flashes, serverNow }: { flashes: readonly Flash[]; serverNow: number }) {
+export function FlashCards({ flashes, clock }: { flashes: readonly Flash[]; clock: ServerClock }) {
   if (flashes.length === 0) return null
   return (
     <ul className="grid gap-4 md:grid-cols-2">
@@ -22,7 +22,7 @@ export function FlashCards({ flashes, serverNow }: { flashes: readonly Flash[]; 
         f.state === 'reserved' ? (
           <ReservedFlash key={f.id} flash={f} />
         ) : (
-          <OpenFlash key={f.id} flash={f} serverNow={serverNow} />
+          <OpenFlash key={f.id} flash={f} clock={clock} />
         ),
       )}
     </ul>
@@ -77,14 +77,19 @@ function FlashShell({
 }
 
 /** Disponible : le premier qui appuie le réserve. */
-function OpenFlash({ flash, serverNow }: { flash: Flash; serverNow: number }) {
+function OpenFlash({ flash, clock }: { flash: Flash; clock: ServerClock }) {
   const refresh = useRefreshToday()
-  const { label } = useCountdown(flash.endsAt, serverNow, refresh)
+  const { label } = useCountdown(flash.endsAt, clock, refresh)
   const reserve = useMutation({
     mutationFn: () => reserveFlash({ data: { flashId: flash.id } }),
     onSuccess: refresh,
-    // Pris par un autre ou terminé : on rafraîchit pour le faire disparaître.
-    onError: () => setTimeout(refresh, 2500),
+    // Pris par un autre ou terminé : le rafraîchissement le fait disparaître. Toujours là (souci
+    // de réseau) : le message s'efface et l'enfant peut réessayer.
+    onError: () =>
+      setTimeout(() => {
+        reserve.reset()
+        refresh()
+      }, 2500),
   })
   return (
     <FlashShell flash={flash} hint={m.flash_child_hint()} timer={label}>

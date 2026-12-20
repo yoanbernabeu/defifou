@@ -20,8 +20,18 @@ describe('flashState', () => {
     expect(flashState(reservedBy('a'), [], 'a', open.endsAt + 3_600_000, TODAY)).toBe('reserved')
   })
 
-  it('réservé un jour passé sans être fini : perdu', () => {
-    expect(flashState(reservedBy('a', '2026-12-19'), [], 'a', NOW, TODAY)).toBe('expired')
+  it('réservé un jour passé sans être fini : la réservation tombe', () => {
+    const stale = reservedBy('a', '2026-12-19')
+    // Encore dans le temps (lancé avant minuit) : de nouveau disponible pour tous.
+    expect(flashState(stale, [], 'a', NOW, TODAY)).toBe('open')
+    expect(flashState(stale, [], 'b', NOW, TODAY)).toBe('open')
+    // Temps écoulé : perdu.
+    expect(flashState(stale, [], 'a', stale.endsAt, TODAY)).toBe('expired')
+  })
+
+  it('fini par un autre enfant : pris, même si sa réservation date d’hier', () => {
+    const stale = reservedBy('b', '2026-12-19')
+    expect(flashState(stale, [{ childId: 'b', status: 'pending' }], 'a', NOW, TODAY)).toBe('taken')
   })
 
   it('réservé par un autre enfant : plus disponible', () => {

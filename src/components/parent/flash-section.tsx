@@ -4,7 +4,7 @@ import { FormError, FormField, fieldClass } from '#/components/form-field'
 import { Button } from '#/components/ui/button'
 import { Card } from '#/components/ui/card'
 import { Input } from '#/components/ui/input'
-import { useCountdown } from '#/components/use-countdown'
+import { clockOf, type ServerClock, useCountdown } from '#/components/use-countdown'
 import { FLASH_DEFAULT_MINUTES, FLASH_DURATIONS } from '#/core/flash'
 import type { Difficulty } from '#/core/settings'
 import { errorMessage } from '#/lib/app-errors'
@@ -31,15 +31,17 @@ type FlashItem = Awaited<ReturnType<typeof listFlashes>>['items'][number]
  * Le parent lance un défi pour tous les enfants ; le premier qui dit « Je m'en occupe ! » le prend.
  */
 export function FlashPanel() {
-  const { data } = useQuery(flashesQuery)
+  const query = useQuery(flashesQuery)
+  const { data } = query
+  const clock = clockOf(query)
   return (
     <>
-      {data && data.items.length > 0 && (
+      {data && clock && data.items.length > 0 && (
         <Card className="gap-3 px-5 py-5">
           <h3 className="text-lg font-semibold">{m.flash_list_title()}</h3>
           <ul className="flex flex-col divide-y divide-border">
             {data.items.map((item) => (
-              <FlashRow key={item.id} item={item} serverNow={data.now} />
+              <FlashRow key={item.id} item={item} clock={clock} />
             ))}
           </ul>
         </Card>
@@ -187,15 +189,15 @@ export function Choices<T extends string | number>({
   )
 }
 
-function FlashRow({ item, serverNow }: { item: FlashItem; serverNow: number }) {
+function FlashRow({ item, clock }: { item: FlashItem; clock: ServerClock }) {
   const queryClient = useQueryClient()
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: flashesQuery.queryKey })
   }, [queryClient])
-  const open = item.taker === null && item.endsAt > serverNow
+  const open = item.taker === null && item.endsAt > clock.serverNow
   // Annulable tant que personne n'a dit « C'est fini ! ».
   const cancellable = open || item.taker?.status === 'reserved'
-  const { label } = useCountdown(item.endsAt, serverNow, open ? refresh : undefined)
+  const { label } = useCountdown(item.endsAt, clock, open ? refresh : undefined)
   const cancel = useMutation({
     mutationFn: () => cancelFlash({ data: { flashId: item.id } }),
     onSuccess: refresh,

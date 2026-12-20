@@ -726,5 +726,7 @@
   "card_flash_pending": "{title}: to check",
   "card_mode": "{mode} · {time} left",
   "family_actions_label": "For the whole family",
-  "family_action_flash": "Start a flash challenge"
+  "family_action_flash": "Start a flash challenge",
+  "validation_mode_rocket": "Rocket mode: points ×2",
+  "validation_mode_turtle": "Turtle mode: points ÷2"
 }

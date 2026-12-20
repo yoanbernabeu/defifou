@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
-import { useCountdown } from '#/components/use-countdown'
+import { type ServerClock, useCountdown } from '#/components/use-countdown'
 import { type ChildToday, childTodayKey } from '#/lib/today-queries'
 import { cn } from '#/lib/utils'
 import { m } from '#/paraglide/messages'
@@ -28,23 +28,23 @@ const LOOK = {
  * Modes en cours (fusée ×2, tortue ×½), avec compte à rebours et raison. Le Mode tortue reste
  * doux : couleur calme, message rassurant, aucune animation.
  */
-export function BoostBanners({ boosts, serverNow }: { boosts: readonly Boost[]; serverNow: number }) {
+export function BoostBanners({ boosts, clock }: { boosts: readonly Boost[]; clock: ServerClock }) {
   if (boosts.length === 0) return null
   return (
     <ul className="grid gap-3 md:grid-cols-2">
       {boosts.map((b) => (
-        <BoostBanner key={b.id} boost={b} serverNow={serverNow} />
+        <BoostBanner key={b.id} boost={b} clock={clock} />
       ))}
     </ul>
   )
 }
 
-function BoostBanner({ boost, serverNow }: { boost: Boost; serverNow: number }) {
+function BoostBanner({ boost, clock }: { boost: Boost; clock: ServerClock }) {
   const queryClient = useQueryClient()
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: childTodayKey })
   }, [queryClient])
-  const { label } = useCountdown(boost.endsAt, serverNow, refresh)
+  const { label } = useCountdown(boost.endsAt, clock, refresh)
   const look = LOOK[boost.kind]
 
   return (

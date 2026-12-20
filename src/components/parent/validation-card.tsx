@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { DIFFICULTIES, difficultyLabel, pointsLabel } from '#/components/parent/challenge-labels'
 import { Button } from '#/components/ui/button'
 import { Input } from '#/components/ui/input'
+import { boostedPoints } from '#/core/boosts'
 import type { Difficulty } from '#/core/settings'
 import { AppError, errorMessage } from '#/lib/app-errors'
 import { VALIDATION_NOTE_MAX } from '#/lib/schemas'
@@ -42,10 +43,30 @@ export function ChildBadge({
   )
 }
 
+function boostedGains(gains: Record<Difficulty, number>, factor: number): Record<Difficulty, number> {
+  if (factor === 1) return gains
+  return {
+    1: boostedPoints(gains[1], factor),
+    2: boostedPoints(gains[2], factor),
+    3: boostedPoints(gains[3], factor),
+  }
+}
+
 /** Puces « Rattrapage », « Improvisé » ou difficulté et points du défi. */
 function Chips({ item, gains }: { item: PendingCompletion; gains: Record<Difficulty, number> }) {
   return (
     <div className="flex flex-wrap gap-1.5 text-xs font-bold">
+      {item.mode && (
+        <span
+          className={cn(
+            'rounded-full px-2.5 py-1 text-encre',
+            item.mode === 'rocket' ? 'bg-lilas-soft' : 'bg-ciel-soft',
+          )}
+        >
+          <span aria-hidden="true">{item.mode === 'rocket' ? '🚀 ' : '🐢 '}</span>
+          {item.mode === 'rocket' ? m.validation_mode_rocket() : m.validation_mode_turtle()}
+        </span>
+      )}
       {item.catchUp && (
         <span className="rounded-full bg-soleil-soft px-2.5 py-1 text-encre">
           ↩ {m.validation_catch_up()}
@@ -146,6 +167,8 @@ export function ValidationCard({
   /** Un autre parent a été plus rapide ; reçoit le message à afficher. */
   onAlreadyHandled: (message: string) => void
 }) {
+  // Mode fusée ou tortue à la déclaration : les points affichés sont ceux que l'enfant gagnera.
+  const itemGains = boostedGains(gains, item.pointsFactor)
   const noteId = useId()
   const [difficulty, setDifficulty] = useState<Difficulty | null>(null)
   const [note, setNote] = useState('')
@@ -210,14 +233,14 @@ export function ValidationCard({
           <p className={cn('font-display text-xl leading-tight font-bold break-words', large && 'text-2xl')}>
             {item.title}
           </p>
-          <Chips item={item} gains={gains} />
+          <Chips item={item} gains={itemGains} />
         </div>
       </div>
 
       {item.improvised && (
         <DifficultyPicker
           value={difficulty}
-          gains={gains}
+          gains={itemGains}
           invalid={missingDifficulty && !difficulty}
           onChange={(d) => {
             setDifficulty(d)

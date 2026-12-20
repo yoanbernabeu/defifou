@@ -5,7 +5,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { and, desc, eq, gt, or, sql } from 'drizzle-orm'
 import { localDay } from '#/core/days'
-import { flashEnd } from '#/core/flash'
+import { flashEnd, isReservedToday } from '#/core/flash'
 import { getDb } from '#/db'
 import { child, flashChallenge, household, user } from '#/db/schema'
 import { AppError } from '#/lib/app-errors'
@@ -30,7 +30,9 @@ async function householdTimezone(householdId: string): Promise<string> {
 /** Défis éclair du foyer : en cours et récents, avec l'enfant qui l'a réservé et où il en est. */
 export const listFlashes = createServerFn({ method: 'GET' }).handler(async () => {
   const { householdId } = await requireParent()
+  const timezone = await householdTimezone(householdId)
   const now = Date.now()
+  const today = localDay(new Date(now), timezone)
   const since = new Date(now - RECENT_MS)
   const rows = await getDb()
     .select({
@@ -66,6 +68,8 @@ export const listFlashes = createServerFn({ method: 'GET' }).handler(async () =>
         .sort((a, b) => b.declaredAt.getTime() - a.declaredAt.getTime())[0]
       const status: 'reserved' | 'pending' | 'validated' =
         last && last.status !== 'refused' ? last.status : 'reserved'
+      // Réservé un jour passé sans être fini : la réservation est tombée.
+      const stale = status === 'reserved' && (!r.claimedAt || localDay(r.claimedAt, timezone) !== today)
       return {
         id: r.id,
         title: r.title,
@@ -74,7 +78,7 @@ export const listFlashes = createServerFn({ method: 'GET' }).handler(async () =>
         endsAt: r.endsAt.getTime(),
         parentName: r.parentName,
         taker:
-          r.takerId && r.takerName && r.takerAvatar
+          !stale && r.takerId && r.takerName && r.takerAvatar
             ? { id: r.takerId, name: r.takerName, avatar: r.takerAvatar, status }
             : null,
       }
@@ -132,25 +136,35 @@ export const reserveFlash = createServerFn({ method: 'POST' })
   .validator(flashIdSchema)
   .handler(async ({ data }) => {
     const { child: kid, householdId } = await requireDevice()
+    const timezone = await householdTimezone(householdId)
     const now = Date.now()
+    const flash = await getDb()
+      .select({
+        endsAt: flashChallenge.endsAt,
+        claimedBy: flashChallenge.claimedBy,
+        claimedAt: flashChallenge.claimedAt,
+      })
+      .from(flashChallenge)
+      .where(and(eq(flashChallenge.id, data.flashId), eq(flashChallenge.householdId, householdId)))
+      .get()
+    if (!flash || flash.endsAt.getTime() <= now) throw new Error(AppError.flashExpired)
+    const today = localDay(new Date(now), timezone)
+    const claimedDay = flash.claimedAt ? localDay(flash.claimedAt, timezone) : null
+    if (isReservedToday({ endsAt: flash.endsAt.getTime(), claimedBy: flash.claimedBy, claimedDay }, today))
+      throw new Error(AppError.flashTaken)
+
+    // Libre, ou réservé un jour passé sans être fini. La réservation lue sert de verrou : si un
+    // autre enfant l'a prise entre-temps, la mise à jour ne touche aucune ligne.
+    const seen = flash.claimedAt ? sql`claimed_at = ${flash.claimedAt.getTime()}` : sql`claimed_by IS NULL`
     const result = await getDb().run(sql`
       UPDATE flash_challenge SET claimed_by = ${kid.id}, claimed_at = ${now}
-      WHERE id = ${data.flashId} AND household_id = ${householdId}
-        AND ends_at > ${now} AND claimed_by IS NULL`)
-    if (!result.meta.changes) throw new Error(await whyUnavailable(data.flashId, householdId, now))
+      WHERE id = ${data.flashId} AND household_id = ${householdId} AND ends_at > ${now} AND ${seen}
+        AND NOT EXISTS (
+          SELECT 1 FROM completion c WHERE c.flash_id = flash_challenge.id AND c.status IN ('pending', 'validated')
+        )`)
+    if (!result.meta.changes) throw new Error(AppError.flashTaken)
     return { ok: true }
   })
-
-/** Défi éclair pris par un autre enfant, ou terminé. */
-async function whyUnavailable(flashId: string, householdId: string, now: number) {
-  const flash = await getDb()
-    .select({ endsAt: flashChallenge.endsAt, claimedBy: flashChallenge.claimedBy })
-    .from(flashChallenge)
-    .where(and(eq(flashChallenge.id, flashId), eq(flashChallenge.householdId, householdId)))
-    .get()
-  if (flash?.claimedBy) return AppError.flashTaken
-  return !flash || flash.endsAt.getTime() <= now ? AppError.flashExpired : AppError.flashTaken
-}
 
 /**
  * « C'est fini ! » : crée la déclaration à valider. Il faut l'avoir réservé, le jour même, et ne

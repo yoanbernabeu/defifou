@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCountdown } from '#/components/use-countdown'
+import { clockOf, type ServerClock, useCountdown } from '#/components/use-countdown'
 import type { BoostKind } from '#/core/boosts'
 import { cn } from '#/lib/utils'
 import { m } from '#/paraglide/messages'
@@ -13,6 +13,7 @@ import { flashesQuery } from './flash-section'
 export function ChildStatusChips({ childId, className }: { childId: string; className?: string }) {
   const boosts = useQuery(householdBoostsQuery)
   const flashes = useQuery(flashesQuery)
+  const clock = clockOf(boosts)
   const mode = boosts.data?.items.find((b) => b.childId === childId)
   const flash = flashes.data?.items.find(
     (f) => f.taker?.id === childId && (f.taker.status === 'reserved' || f.taker.status === 'pending'),
@@ -20,7 +21,7 @@ export function ChildStatusChips({ childId, className }: { childId: string; clas
   if (!mode && !flash) return null
   return (
     <div className={cn('flex flex-wrap gap-2', className)}>
-      {mode && boosts.data && <ModeChip kind={mode.kind} endsAt={mode.endsAt} serverNow={boosts.data.now} />}
+      {mode && clock && <ModeChip kind={mode.kind} endsAt={mode.endsAt} clock={clock} />}
       {flash?.taker && (
         <p className="w-fit rounded-full bg-soleil-soft px-3 py-1 text-sm font-semibold">
           <span aria-hidden="true">⚡ </span>
@@ -33,8 +34,8 @@ export function ChildStatusChips({ childId, className }: { childId: string; clas
   )
 }
 
-function ModeChip({ kind, endsAt, serverNow }: { kind: BoostKind; endsAt: number; serverNow: number }) {
-  const { label } = useCountdown(endsAt, serverNow)
+function ModeChip({ kind, endsAt, clock }: { kind: BoostKind; endsAt: number; clock: ServerClock }) {
+  const { label } = useCountdown(endsAt, clock)
   return (
     <p
       className={cn(

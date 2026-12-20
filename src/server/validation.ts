@@ -10,6 +10,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
+import { activeBoosts, factorAt, type PointModifier } from '#/core/boosts'
 import { localDay } from '#/core/days'
 import { resolveSettings } from '#/core/settings'
 import { effectiveDifficulty, isCatchUp, isDifficulty, localTime, relativeDay } from '#/core/validation'
@@ -18,6 +19,7 @@ import { challenge, child, completion, flashChallenge, household, user } from '#
 import { AppError } from '#/lib/app-errors'
 import { completionIdSchema, refuseCompletionSchema, validateCompletionSchema } from '#/lib/schemas'
 import { requireParent } from '#/server/guards'
+import { loadModifiersFor } from '#/server/progress-data'
 
 function selectCompletions() {
   const handler = alias(user, 'handler')
@@ -88,8 +90,10 @@ async function loadHousehold(householdId: string) {
 }
 
 /** Vue d'une completion pour l'écran parent : titre et emoji du défi ou de l'improvisé, jour, heure. */
-function toView(row: CompletionRow, timezone: string, today: string) {
+function toView(row: CompletionRow, timezone: string, today: string, modifiers: readonly PointModifier[]) {
   const { declaredAt, day } = row
+  const at = declaredAt.getTime()
+  const mode = activeBoosts(modifiers, at)[0]?.kind ?? null
   const flash = row.flashId !== null
   const improvised = row.challengeId === null && !flash
   const difficulty = flash ? row.flashDifficulty : row.challengeDifficulty
@@ -110,7 +114,10 @@ function toView(row: CompletionRow, timezone: string, today: string) {
     catchUp: isCatchUp(day, localDay(declaredAt, timezone)),
     /** Heure locale de la déclaration, « HH:MM ». */
     time: localTime(declaredAt, timezone),
-    declaredAt: declaredAt.getTime(),
+    declaredAt: at,
+    /** Mode actif à la déclaration (fusée, tortue) et facteur appliqué aux points. */
+    mode,
+    pointsFactor: factorAt(modifiers, at),
   }
 }
 
@@ -125,10 +132,11 @@ export const listPendingCompletions = createServerFn({ method: 'GET' }).handler(
     )
     .orderBy(asc(completion.declaredAt), asc(completion.id))
     .all()
+  const modifiers = await loadModifiersFor(rows.map((r) => r.childId))
   return {
     today,
     gains: home.settings.gains,
-    items: rows.map((row) => toView(row, home.timezone, today)),
+    items: rows.map((row) => toView(row, home.timezone, today, modifiers.get(row.childId) ?? [])),
   }
 })
 
@@ -148,8 +156,9 @@ export const getCompletionForValidation = createServerFn({ method: 'GET' })
     const home = await loadHousehold(householdId)
     const today = localDay(new Date(), home.timezone)
     const row = await findCompletion(householdId, data.completionId)
+    const modifiers = await loadModifiersFor([row.childId])
     return {
-      ...toView(row, home.timezone, today),
+      ...toView(row, home.timezone, today, modifiers.get(row.childId) ?? []),
       gains: home.settings.gains,
       status: row.status,
       difficulty: isDifficulty(row.difficulty) ? row.difficulty : null,

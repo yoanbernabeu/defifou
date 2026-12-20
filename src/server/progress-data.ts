@@ -3,8 +3,8 @@
  * coups de pouce des parents et sessions de temps d'écran. Aucune autorisation ici : l'appelant
  * a déjà passé un guard et ne transmet que l'identifiant de l'enfant qu'il a obtenu.
  */
-import { and, desc, eq, isNull, or } from 'drizzle-orm'
-import type { BoostKind } from '#/core/boosts'
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm'
+import type { BoostKind, PointModifier } from '#/core/boosts'
 import { type ScreenSessionLike, type ScreenTimeView, summarizeScreenTime } from '#/core/screen-sessions'
 import { getDb } from '#/db'
 import { boost, circleBonus, screenSession, user } from '#/db/schema'
@@ -102,6 +102,23 @@ export async function loadBoosts(childId: string): Promise<BoostRow[]> {
 }
 
 /** Vue sérialisable d'un mode en cours, pour l'enfant comme pour le parent. */
+/** Modes (fusée, tortue) de plusieurs enfants, pour multiplier les points de leurs défis. */
+export async function loadModifiersFor(childIds: readonly string[]): Promise<Map<string, PointModifier[]>> {
+  const byChild = new Map<string, PointModifier[]>()
+  if (childIds.length === 0) return byChild
+  const rows = await getDb()
+    .select({ childId: boost.childId, kind: boost.kind, startsAt: boost.startsAt, endsAt: boost.endsAt })
+    .from(boost)
+    .where(inArray(boost.childId, [...new Set(childIds)]))
+    .all()
+  for (const r of rows) {
+    const list = byChild.get(r.childId) ?? []
+    list.push({ kind: r.kind, startsAt: r.startsAt.getTime(), endsAt: r.endsAt.getTime() })
+    byChild.set(r.childId, list)
+  }
+  return byChild
+}
+
 export function boostView(row: BoostRow) {
   return {
     id: row.id,

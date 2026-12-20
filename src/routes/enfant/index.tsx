@@ -15,6 +15,7 @@ import { ProgressPanel } from '#/components/child/progress-panel'
 import { ScreenTimeControls } from '#/components/child/screen-time'
 import { Illustration } from '#/components/illustration'
 import { Button } from '#/components/ui/button'
+import type { ServerClock } from '#/components/use-countdown'
 import { deviceSessionQuery } from '#/lib/queries'
 import type { ChildDayTab } from '#/lib/schemas'
 import { screenTimeQuery } from '#/lib/screen-queries'
@@ -118,7 +119,7 @@ function AllDone() {
   )
 }
 
-function DayContent({ data }: { data: ChildToday }) {
+function DayContent({ data, clock }: { data: ChildToday; clock: ServerClock }) {
   const queryClient = useQueryClient()
   const [improvOpen, setImprovOpen] = useState(false)
   const yesterday = data.tab === 'yesterday'
@@ -156,7 +157,7 @@ function DayContent({ data }: { data: ChildToday }) {
       )}
       {total > 0 && done === total && <AllDone />}
 
-      {!yesterday && <FlashCards flashes={data.flashes} serverNow={data.now} />}
+      {!yesterday && <FlashCards flashes={data.flashes} clock={clock} />}
 
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {total === 0 && <EmptyState yesterday={yesterday} />}
@@ -190,7 +191,7 @@ function DayContent({ data }: { data: ChildToday }) {
 function ChildTodayScreen() {
   const { child } = Route.useRouteContext()
   const { tab } = Route.useLoaderDeps()
-  const { data, error, refetch, isRefetching } = useQuery(childTodayQuery(tab))
+  const { data, dataUpdatedAt, error, refetch, isRefetching } = useQuery(childTodayQuery(tab))
   const screen = useQuery(screenTimeQuery)
   const queryClient = useQueryClient()
   const router = useRouter()
@@ -230,11 +231,17 @@ function ChildTodayScreen() {
 
       <div className="sheet px-4 pt-6 pb-8 sm:px-6 md:px-8 lg:mt-0 lg:rounded-none lg:px-10 lg:pt-10">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 lg:max-w-6xl">
-          {data && <BoostBanners boosts={data.boosts} serverNow={data.now} />}
+          {data && (
+            <BoostBanners boosts={data.boosts} clock={{ serverNow: data.now, receivedAt: dataUpdatedAt }} />
+          )}
           {data && data.gifts.length > 0 && <GiftCards gifts={data.gifts} />}
           <DayTabs tab={tab} />
           {data ? (
-            <DayContent key={data.day} data={data} />
+            <DayContent
+              key={data.day}
+              data={data}
+              clock={{ serverNow: data.now, receivedAt: dataUpdatedAt }}
+            />
           ) : (
             <div className="flex flex-col items-center gap-4 rounded-3xl bg-nuage p-8 text-center toy-shadow">
               <p role="alert" className="text-lg font-semibold">
