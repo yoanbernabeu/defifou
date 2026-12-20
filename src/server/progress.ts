@@ -3,12 +3,13 @@ import { and, eq } from 'drizzle-orm'
 import { bonusCircles } from '#/core/circle-bonus'
 import { localDay } from '#/core/days'
 import { summarizeProgress } from '#/core/progress-input'
+import { localTime } from '#/core/validation'
 import { getDb } from '#/db'
-import { completion, household, milestoneReward } from '#/db/schema'
+import { child, completion, household, milestoneReward } from '#/db/schema'
 import { AppError } from '#/lib/app-errors'
 import { childIdSchema } from '#/lib/schemas'
 import { requireChildOfHousehold } from '#/server/guards'
-import { loadBonuses, loadScreenTime } from '#/server/progress-data'
+import { loadBonuses, loadBoosts, loadScreenTime } from '#/server/progress-data'
 
 /** Coups de pouce listés sur la page de progression (les plus récents). */
 const RECENT_BONUSES = 10
@@ -23,14 +24,19 @@ export const getChildProgress = createServerFn({ method: 'GET' })
   .handler(async ({ data }) => {
     const row = await requireChildOfHousehold(data.childId)
     const db = getDb()
-    const [home, completions, rewards, bonuses] = await Promise.all([
+    const [home, completions, rewards, bonuses, boosts, celebrated] = await Promise.all([
       db
         .select({ timezone: household.timezone, settings: household.settings })
         .from(household)
         .where(eq(household.id, row.householdId))
         .get(),
       db
-        .select({ day: completion.day, status: completion.status, difficulty: completion.difficulty })
+        .select({
+          day: completion.day,
+          status: completion.status,
+          difficulty: completion.difficulty,
+          declaredAt: completion.declaredAt,
+        })
         .from(completion)
         .where(and(eq(completion.childId, row.id), eq(completion.status, 'validated')))
         .all(),
@@ -45,16 +51,20 @@ export const getChildProgress = createServerFn({ method: 'GET' })
         .where(eq(milestoneReward.childId, row.id))
         .all(),
       loadBonuses(row.id),
+      loadBoosts(row.id),
+      db.select({ at: child.lastCelebratedAt }).from(child).where(eq(child.id, row.id)).get(),
     ])
     if (!home) throw new Error(AppError.noHousehold)
 
-    const today = localDay(new Date(), home.timezone)
+    const now = Date.now()
+    const today = localDay(new Date(now), home.timezone)
     const summary = summarizeProgress({
       settingsOverrides: home.settings,
       completions,
       rewards,
       today,
       bonuses,
+      modifiers: boosts,
     })
     const screen = await loadScreenTime(row.id, summary.screenMinutesToday, today)
 
@@ -74,5 +84,9 @@ export const getChildProgress = createServerFn({ method: 'GET' })
         parentName: b.parentName,
         createdAt: b.createdAt,
       })),
+      /** Dernière célébration vue par l'enfant (jour et heure locaux du foyer), ou `null`. */
+      lastCelebrated: celebrated?.at
+        ? { day: localDay(celebrated.at, home.timezone), time: localTime(celebrated.at, home.timezone) }
+        : null,
     }
   })

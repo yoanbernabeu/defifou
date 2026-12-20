@@ -3,7 +3,9 @@
  * Aucun import serveur ici : ce fichier part aussi dans le bundle client.
  */
 import { z } from 'zod'
+import { BOOST_KINDS, BOOST_MAX_MINUTES, BOOST_REASON_MAX } from '#/core/boosts'
 import { BONUS_CIRCLES_MAX, BONUS_CIRCLES_MIN, BONUS_REASON_MAX } from '#/core/circle-bonus'
+import { FLASH_MAX_MINUTES } from '#/core/flash'
 import { isPairingCode, normalizePairingCode } from '#/core/pairing'
 import {
   RECURRENCES,
@@ -273,3 +275,63 @@ export const addCircleBonusSchema = childIdSchema.extend({
 })
 
 export const circleBonusIdSchema = childIdSchema.extend({ bonusId: z.uuid() })
+
+// ───────────────────────── Modes fusée et tortue ─────────────────────────
+
+export const startBoostSchema = z
+  .object({
+    /** Un ou plusieurs enfants du foyer (dispute entre frères et sœurs, récompense collective). */
+    childIds: z
+      .array(z.uuid())
+      .min(1, { error: () => m.boost_error_children_required() })
+      .max(20),
+    kind: z.enum(BOOST_KINDS),
+    minutes: z.number().int().min(1).max(BOOST_MAX_MINUTES),
+    /** Raison : obligatoire pour le Mode tortue (l'enfant la voit), facultative sinon. */
+    reason: z
+      .string()
+      .trim()
+      .max(BOOST_REASON_MAX, { error: () => m.boost_error_reason_long({ max: BOOST_REASON_MAX }) })
+      .optional()
+      .transform((reason) => (reason ? reason : null)),
+  })
+  .superRefine((value, ctx) => {
+    if (value.kind === 'turtle' && !value.reason) {
+      ctx.addIssue({ code: 'custom', path: ['reason'], message: m.boost_error_reason_required() })
+    }
+  })
+
+export const boostIdSchema = childIdSchema.extend({ boostId: z.uuid() })
+
+// ───────────────────────── Défis éclair ─────────────────────────
+
+export const createFlashSchema = z.object({
+  title: challengeFields.title,
+  emoji: challengeFields.emoji,
+  difficulty: challengeFields.difficulty,
+  minutes: z.number().int().min(1).max(FLASH_MAX_MINUTES),
+})
+
+export const flashIdSchema = z.object({ flashId: z.uuid() })
+
+// ───────────────────────── Saisie par un parent ─────────────────────────
+
+/**
+ * Un parent saisit un défi à la place de l'enfant, validé d'office : soit un défi prévu
+ * (`challengeId`), soit une action libre (titre, emoji et difficulté).
+ */
+export const declareForChildSchema = z.discriminatedUnion('kind', [
+  childIdSchema.extend({ kind: z.literal('challenge'), challengeId: z.uuid(), day: daySchema }),
+  childIdSchema.extend({
+    kind: z.literal('free'),
+    title: improvFields.title,
+    emoji: improvFields.emoji,
+    difficulty: challengeFields.difficulty,
+    day: daySchema,
+  }),
+])
+
+// ───────────────────────── Célébrations ─────────────────────────
+
+/** Instant (ms) jusqu'auquel l'enfant a vu ses célébrations, tel que renvoyé par le serveur. */
+export const ackCelebrationSchema = z.object({ until: z.number().int().positive() })

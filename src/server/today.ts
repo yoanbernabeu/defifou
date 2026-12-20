@@ -6,17 +6,20 @@
  */
 import { createServerFn } from '@tanstack/react-start'
 import { and, asc, eq, gte, lte, sql } from 'drizzle-orm'
+import { activeBoosts } from '#/core/boosts'
 import { bonusCircles, recentGifts } from '#/core/circle-bonus'
 import { addDays, localDay, weekStart } from '#/core/days'
 import { declareRefusal } from '#/core/declare'
 import { summarizeProgress } from '#/core/progress-input'
 import { canDeclare, challengesForDay } from '#/core/schedule'
 import { getDb } from '#/db'
-import { challenge, completion, household, milestoneReward } from '#/db/schema'
+import { challenge, completion, household, milestoneReward, user } from '#/db/schema'
 import { AppError } from '#/lib/app-errors'
 import { childTodaySchema, declareChallengeSchema, declareImprovisedSchema } from '#/lib/schemas'
+import { LIBRARY } from '#/library'
+import { childFlashes } from '#/server/flash-data'
 import { requireDevice } from '#/server/guards'
-import { loadBonuses } from '#/server/progress-data'
+import { boostView, loadBonuses, loadBoosts } from '#/server/progress-data'
 import { notifyParentsOfDeclaration, runInBackground } from '#/server/push'
 
 async function loadHousehold(householdId: string) {
@@ -66,8 +69,12 @@ function weekCompletions(childId: string, day: string) {
       improvisedEmoji: completion.improvisedEmoji,
       parentNote: completion.parentNote,
       declaredAt: completion.declaredAt,
+      flashId: completion.flashId,
+      /** Parent qui a saisi le défi à la place de l'enfant, ou `null`. */
+      declaredByName: user.name,
     })
     .from(completion)
+    .leftJoin(user, eq(user.id, completion.declaredBy))
     .where(
       and(
         eq(completion.childId, childId),
@@ -93,7 +100,8 @@ export const getChildToday = createServerFn({ method: 'GET' })
     const day = tab === 'yesterday' ? yesterday : today
     const db = getDb()
 
-    const [challenges, completions, validated, rewards, bonuses] = await Promise.all([
+    const now = Date.now()
+    const [challenges, completions, validated, rewards, bonuses, boosts, flashes] = await Promise.all([
       db
         .select(scheduleColumns)
         .from(challenge)
@@ -102,7 +110,12 @@ export const getChildToday = createServerFn({ method: 'GET' })
         .all(),
       weekCompletions(kid.id, day),
       db
-        .select({ day: completion.day, status: completion.status, difficulty: completion.difficulty })
+        .select({
+          day: completion.day,
+          status: completion.status,
+          difficulty: completion.difficulty,
+          declaredAt: completion.declaredAt,
+        })
         .from(completion)
         .where(and(eq(completion.childId, kid.id), eq(completion.status, 'validated')))
         .all(),
@@ -117,12 +130,14 @@ export const getChildToday = createServerFn({ method: 'GET' })
         .where(eq(milestoneReward.childId, kid.id))
         .all(),
       loadBonuses(kid.id),
+      loadBoosts(kid.id),
+      tab === 'today' ? childFlashes(householdId, kid.id, now, home.timezone) : Promise.resolve([]),
     ])
 
     const ofDay = completions.filter((c) => c.day === day)
     /** Mot du parent sur la completion qui donne son statut au défi ce jour-là. */
-    const noteFor = (challengeId: string, status: string) =>
-      ofDay.filter((c) => c.challengeId === challengeId && c.status === status).at(-1)?.parentNote ?? null
+    const latestFor = (challengeId: string, status: string) =>
+      ofDay.filter((c) => c.challengeId === challengeId && c.status === status).at(-1)
 
     const existing = challenges.filter((c) => existsOn(c, day, home.timezone))
     const items = challengesForDay(existing, completions, day).map((item) => ({
@@ -134,7 +149,10 @@ export const getChildToday = createServerFn({ method: 'GET' })
       status: item.status,
       weekCount: item.weekCount ?? null,
       weekTarget: item.weekTarget ?? null,
-      parentNote: item.status === 'todo' ? null : noteFor(item.challenge.id, item.status),
+      parentNote:
+        item.status === 'todo' ? null : (latestFor(item.challenge.id, item.status)?.parentNote ?? null),
+      declaredByName:
+        item.status === 'todo' ? null : (latestFor(item.challenge.id, item.status)?.declaredByName ?? null),
     }))
 
     const improvised = ofDay
@@ -145,6 +163,8 @@ export const getChildToday = createServerFn({ method: 'GET' })
         emoji: c.improvisedEmoji ?? '⭐',
         status: c.status,
         parentNote: c.parentNote,
+        flash: c.flashId !== null,
+        declaredByName: c.declaredByName,
       }))
 
     const summary = summarizeProgress({
@@ -153,6 +173,7 @@ export const getChildToday = createServerFn({ method: 'GET' })
       rewards,
       today,
       bonuses,
+      modifiers: boosts,
     })
 
     // Coups de pouce d'aujourd'hui et d'hier, à montrer à l'enfant.
@@ -172,6 +193,10 @@ export const getChildToday = createServerFn({ method: 'GET' })
       challenges: items,
       improvised,
       gifts,
+      flashes,
+      boosts: activeBoosts(boosts, now).map(boostView),
+      now,
+      nextRewards: summary.nextRewards,
       progress: {
         level: summary.level,
         circleProgress: summary.circleProgress,
@@ -271,3 +296,24 @@ export const declareImprovised = createServerFn({ method: 'POST' })
 
     return { id: row.id }
   })
+
+/**
+ * Catalogue proposé quand l'enfant tape un défi improvisé : ses défis puis la bibliothèque,
+ * sans les points. Un défi à lui encore à faire aujourd'hui sera déclaré tel quel.
+ */
+export const getImprovSuggestions = createServerFn({ method: 'GET' }).handler(async () => {
+  const { child: kid } = await requireDevice()
+  const own = await getDb()
+    .select({ id: challenge.id, title: challenge.title, emoji: challenge.emoji })
+    .from(challenge)
+    .where(and(eq(challenge.childId, kid.id), eq(challenge.active, true)))
+    .orderBy(asc(challenge.createdAt))
+    .all()
+  const seen = new Set(own.map((c) => c.title.toLocaleLowerCase('fr')))
+  const library = LIBRARY.filter((c) => !seen.has(c.title.toLocaleLowerCase('fr'))).map((c) => ({
+    id: null,
+    title: c.title,
+    emoji: c.emoji,
+  }))
+  return [...own, ...library]
+})

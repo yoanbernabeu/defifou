@@ -99,6 +99,15 @@ L'app est **open source** et auto-hébergeable.
   - C'est **sur l'honneur** : l'app ne bloque pas l'appareil. Aucune intégration avec Temps d'écran ou Family Link.
 - **Récompenses de palier** : le parent associe librement une récompense à certains cercles (ex. cercle 50 : choisir le dessert ; cercle 100 : sortie cinéma). Elles se débloquent quand le cercle est atteint pour la première fois, et le parent les marque comme « remises ».
 
+### 4.7 Temps forts (décembre 2026)
+
+- **Défi éclair** ⚡ : un parent lance un défi pour **tous les enfants** du foyer (« Ranger le linge »), à prendre dans les 15 min à 2 h. En deux temps : le **premier enfant qui dit « Je m'en occupe ! »** le réserve (il disparaît chez les autres), puis il dit **« C'est fini ! »** au plus tard le jour même, et le défi passe en validation. Tant qu'il n'a pas fini, il peut **le laisser tomber** : le défi redevient disponible s'il reste du temps. Un refus du parent le laisse réservé, à refaire. Sans preneur à temps, il disparaît sans conséquence.
+- **Mode fusée** 🚀 et **Mode tortue** 🐢 : lancés pour **un ou plusieurs enfants à la fois** (dispute entre frères et sœurs, récompense collective), depuis le tableau de bord ou la page d'un enfant. Pendant une durée choisie (24 h au plus), les **points des défis** sont doublés ou divisés par deux (arrondi au supérieur, au moins 1 point). Ni le temps d'écran, ni les séries, ni les coups de pouce ne changent. Le multiplicateur est celui en vigueur **à la déclaration**. **Un seul mode à la fois par enfant** : pour passer de l'un à l'autre, il faut arrêter celui en cours ; si un des enfants choisis est dans l'autre mode, rien n'est lancé. Le Mode tortue exige une raison, que l'enfant voit avec un compte à rebours et un message rassurant.
+- **Saisie par un parent** : le parent déclare un défi à la place de l'enfant (défi prévu ou action libre) ; il est **validé d'office** et l'enfant voit « Saisi par … ».
+- **Défi improvisé avec recherche** : en tapant, l'enfant voit d'abord les défis qui ressemblent (les siens à faire aujourd'hui, puis la bibliothèque), sans les points. Un défi à lui choisi dans la liste est déclaré tel quel.
+- **En un coup d'œil** : sur le tableau de bord et la page de l'enfant, le parent voit son mode en cours (avec le compte à rebours) et le défi éclair dont il s'occupe.
+- **Prochaines récompenses** : l'enfant voit les deux prochains paliers récompensés, avec les cercles restants.
+
 ## 5. Parcours principaux
 
 ### 5.1 Parent — mise en place
@@ -127,7 +136,9 @@ L'app est **open source** et auto-hébergeable.
 
 ### 5.4 Célébration
 
-- À la validation suivante, l'enfant voit à l'ouverture de l'app une animation de gain (+N cercles, bonus de série, palier franchi, récompense débloquée).
+- À la validation suivante, l'enfant voit à l'ouverture de l'app une animation de gain (+N cercles, coup de pouce, bonus de série, palier franchi, récompense débloquée), puis le **nouveau rang** en plein écran pour finir.
+- La date de la dernière célébration vue est enregistrée (`child.last_celebrated_at`) et affichée au parent.
+- **Rattrapage** : un enfant qui n'a jamais vu de célébration voit une fois tous les rangs et paliers déjà franchis.
 
 ## 6. Exigences fonctionnelles (MVP)
 
@@ -220,6 +231,9 @@ L'app est **open source** et auto-hébergeable.
 | Framework           | TanStack Start plutôt que Next.js (natif sur Cloudflare, sans Vercel)            | §8   |
 | Temps d'écran       | Consommé dans l'app par l'enfant, sur l'honneur, solde remis à zéro chaque jour | §4.6 |
 | Coup de pouce       | Le parent peut ajouter des cercles à la main, sans effet sur la série            | §4.5 |
+| Modes fusée/tortue  | ×2 ou ×½ sur les points des défis seulement, selon l'instant de la déclaration   | §4.7 |
+| Défi éclair         | Réservé par le premier enfant, puis « C'est fini ! » le jour même               | §4.7 |
+| Saisie par parent   | Validée d'office, l'enfant voit « Saisi par … »                                  | §4.7 |
 
 ## 12. Questions ouvertes
 

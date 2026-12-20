@@ -195,13 +195,17 @@ export const completion = sqliteTable(
     childId: text('child_id')
       .notNull()
       .references(() => child.id, { onDelete: 'cascade' }),
-    /** null = défi improvisé */
+    /** null = défi improvisé (ou défi éclair, cf. `flashId`) */
     challengeId: text('challenge_id').references(() => challenge.id, { onDelete: 'set null' }),
+    /** Défi éclair relevé par l'enfant (titre et emoji copiés dans `improvised*`). */
+    flashId: text('flash_id').references(() => flashChallenge.id, { onDelete: 'set null' }),
     improvisedTitle: text('improvised_title'),
     improvisedEmoji: text('improvised_emoji'),
     /** Jour local (fuseau du foyer) auquel le défi est rattaché : jour de la déclaration (ou J-1). */
     day: text('day').notNull(),
     declaredAt: integer('declared_at', { mode: 'timestamp_ms' }).notNull(),
+    /** Parent qui a saisi le défi à la place de l'enfant (`null` : déclaré par l'enfant). */
+    declaredBy: text('declared_by').references(() => user.id, { onDelete: 'set null' }),
     status: text('status', { enum: ['pending', 'validated', 'refused'] })
       .notNull()
       .default('pending'),
@@ -214,7 +218,35 @@ export const completion = sqliteTable(
   (t) => [
     index('completion_child_day_idx').on(t.childId, t.day),
     index('completion_status_idx').on(t.childId, t.status),
+    index('completion_flash_idx').on(t.flashId),
   ],
+)
+
+/**
+ * Défi éclair : lancé par un parent pour tous les enfants du foyer. Le premier enfant qui dit
+ * « Je m'en occupe ! » avant `endsAt` le réserve, puis dit « C'est fini ! » (completion à valider).
+ * Il peut le laisser tomber pour le rendre aux autres. Personne ne l'a pris à temps ? Il disparaît.
+ */
+export const flashChallenge = sqliteTable(
+  'flash_challenge',
+  {
+    id: id(),
+    householdId: text('household_id')
+      .notNull()
+      .references(() => household.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    emoji: text('emoji').notNull().default('⚡'),
+    difficulty: integer('difficulty').notNull().$type<1 | 2 | 3>(),
+    startsAt: integer('starts_at', { mode: 'timestamp_ms' }).notNull(),
+    /** Limite pour **réserver** le défi (« Je m'en occupe ! »). */
+    endsAt: integer('ends_at', { mode: 'timestamp_ms' }).notNull(),
+    /** Enfant qui l'a réservé : il a jusqu'à la fin de ce jour-là pour dire « C'est fini ! ». */
+    claimedBy: text('claimed_by').references(() => child.id, { onDelete: 'set null' }),
+    claimedAt: integer('claimed_at', { mode: 'timestamp_ms' }),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('flash_household_idx').on(t.householdId, t.endsAt)],
 )
 
 export const milestoneReward = sqliteTable(
@@ -279,6 +311,27 @@ export const circleBonus = sqliteTable(
     index('circle_bonus_child_day_idx').on(t.childId, t.day),
     check('circle_bonus_points_positive', sql`${t.points} > 0`),
   ],
+)
+
+/**
+ * Mode fusée (×2) ou tortue (×½) d'un enfant, sur `[startsAt, endsAt[` (cf. `core/boosts`).
+ * Arrêter un mode avance `endsAt` : l'historique reste, et les points se recalculent.
+ */
+export const boost = sqliteTable(
+  'boost',
+  {
+    id: id(),
+    childId: text('child_id')
+      .notNull()
+      .references(() => child.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['rocket', 'turtle'] }).notNull(),
+    reason: text('reason'),
+    startsAt: integer('starts_at', { mode: 'timestamp_ms' }).notNull(),
+    endsAt: integer('ends_at', { mode: 'timestamp_ms' }).notNull(),
+    createdBy: text('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('boost_child_idx').on(t.childId, t.endsAt)],
 )
 
 // ───────────────────────── Notifications ─────────────────────────

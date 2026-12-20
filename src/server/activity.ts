@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start'
 import { desc, eq } from 'drizzle-orm'
 import { type Activity, buildActivityFeed } from '#/core/activity'
+import { boostedPoints, factorAt } from '#/core/boosts'
 import { localDay } from '#/core/days'
 import { isSessionRunning, sessionConsumedMinutes } from '#/core/screen-sessions'
 import { resolveSettings } from '#/core/settings'
@@ -10,7 +11,7 @@ import { challenge, completion, household, screenSession } from '#/db/schema'
 import { AppError } from '#/lib/app-errors'
 import { childIdSchema } from '#/lib/schemas'
 import { requireChildOfHousehold } from '#/server/guards'
-import { loadBonuses } from '#/server/progress-data'
+import { loadBonuses, loadModifiersFor } from '#/server/progress-data'
 
 /** Nombre d'activités affichées sur la page de l'enfant. */
 const FEED_SIZE = 15
@@ -24,7 +25,7 @@ export const getChildActivity = createServerFn({ method: 'GET' })
   .handler(async ({ data }) => {
     const row = await requireChildOfHousehold(data.childId)
     const db = getDb()
-    const [home, completions, sessions, bonuses] = await Promise.all([
+    const [home, completions, sessions, bonuses, modifiersByChild] = await Promise.all([
       db
         .select({ timezone: household.timezone, settings: household.settings })
         .from(household)
@@ -43,6 +44,7 @@ export const getChildActivity = createServerFn({ method: 'GET' })
           challengeTitle: challenge.title,
           challengeEmoji: challenge.emoji,
           challengeId: completion.challengeId,
+          flashId: completion.flashId,
         })
         .from(completion)
         .leftJoin(challenge, eq(challenge.id, completion.challengeId))
@@ -58,14 +60,18 @@ export const getChildActivity = createServerFn({ method: 'GET' })
         .limit(FEED_SIZE)
         .all(),
       loadBonuses(row.id),
+      loadModifiersFor([row.id]),
     ])
     if (!home) throw new Error(AppError.noHousehold)
 
     const settings = resolveSettings(home.settings)
+    // Mode fusée ou tortue à la déclaration : mêmes points que ceux comptés dans le niveau.
+    const modifiers = modifiersByChild.get(row.id) ?? []
     const now = Date.now()
 
     const completionItems: Activity[] = completions.map((c) => {
-      const improvised = c.challengeId === null && c.improvisedTitle !== null
+      // Un défi éclair a un titre copié, mais n'est pas un improvisé.
+      const improvised = c.challengeId === null && c.flashId === null && c.improvisedTitle !== null
       return {
         kind: 'completion',
         id: c.id,
@@ -75,7 +81,10 @@ export const getChildActivity = createServerFn({ method: 'GET' })
         emoji: c.improvisedEmoji ?? c.challengeEmoji ?? '⭐',
         improvised,
         status: c.status,
-        points: c.status === 'validated' && isDifficulty(c.difficulty) ? settings.gains[c.difficulty] : null,
+        points:
+          c.status === 'validated' && isDifficulty(c.difficulty)
+            ? boostedPoints(settings.gains[c.difficulty], factorAt(modifiers, c.declaredAt.getTime()))
+            : null,
       }
     })
 

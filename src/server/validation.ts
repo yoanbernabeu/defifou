@@ -10,14 +10,16 @@
 import { createServerFn } from '@tanstack/react-start'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
+import { activeBoosts, factorAt, type PointModifier } from '#/core/boosts'
 import { localDay } from '#/core/days'
 import { resolveSettings } from '#/core/settings'
 import { effectiveDifficulty, isCatchUp, isDifficulty, localTime, relativeDay } from '#/core/validation'
 import { getDb } from '#/db'
-import { challenge, child, completion, household, user } from '#/db/schema'
+import { challenge, child, completion, flashChallenge, household, user } from '#/db/schema'
 import { AppError } from '#/lib/app-errors'
 import { completionIdSchema, refuseCompletionSchema, validateCompletionSchema } from '#/lib/schemas'
 import { requireParent } from '#/server/guards'
+import { loadModifiersFor } from '#/server/progress-data'
 
 function selectCompletions() {
   const handler = alias(user, 'handler')
@@ -30,6 +32,8 @@ function selectCompletions() {
     challengeTitle: challenge.title,
     challengeEmoji: challenge.emoji,
     challengeDifficulty: challenge.difficulty,
+    flashId: completion.flashId,
+    flashDifficulty: flashChallenge.difficulty,
     improvisedTitle: completion.improvisedTitle,
     improvisedEmoji: completion.improvisedEmoji,
     day: completion.day,
@@ -45,6 +49,7 @@ function selectCompletions() {
     .from(completion)
     .innerJoin(child, eq(child.id, completion.childId))
     .leftJoin(challenge, eq(challenge.id, completion.challengeId))
+    .leftJoin(flashChallenge, eq(flashChallenge.id, completion.flashId))
     .leftJoin(handler, eq(handler.id, completion.validatedBy))
 }
 
@@ -61,6 +66,8 @@ interface CompletionRow {
   challengeTitle: string | null
   challengeEmoji: string | null
   challengeDifficulty: number | null
+  flashId: string | null
+  flashDifficulty: number | null
   improvisedTitle: string | null
   improvisedEmoji: string | null
   day: string
@@ -83,24 +90,34 @@ async function loadHousehold(householdId: string) {
 }
 
 /** Vue d'une completion pour l'écran parent : titre et emoji du défi ou de l'improvisé, jour, heure. */
-function toView(row: CompletionRow, timezone: string, today: string) {
+function toView(row: CompletionRow, timezone: string, today: string, modifiers: readonly PointModifier[]) {
   const { declaredAt, day } = row
-  const improvised = row.challengeId === null
+  const at = declaredAt.getTime()
+  const mode = activeBoosts(modifiers, at)[0]?.kind ?? null
+  const flash = row.flashId !== null
+  const improvised = row.challengeId === null && !flash
+  const difficulty = flash ? row.flashDifficulty : row.challengeDifficulty
   return {
     id: row.id,
     child: { id: row.childId, name: row.childName, avatar: row.childAvatar },
-    title: (improvised ? row.improvisedTitle : row.challengeTitle) ?? '',
-    emoji: (improvised ? row.improvisedEmoji : row.challengeEmoji) ?? '⭐',
+    // Improvisé ou défi éclair : titre et emoji sont copiés dans la completion.
+    title: (row.challengeId === null ? row.improvisedTitle : row.challengeTitle) ?? '',
+    emoji: (row.challengeId === null ? row.improvisedEmoji : row.challengeEmoji) ?? '⭐',
     improvised,
+    /** Défi éclair : titre et emoji copiés dans la completion, difficulté fixée au lancement. */
+    flash,
     /** Difficulté du défi (null pour un improvisé : le parent la choisit). */
-    challengeDifficulty: isDifficulty(row.challengeDifficulty) ? row.challengeDifficulty : null,
+    challengeDifficulty: isDifficulty(difficulty) ? difficulty : null,
     day,
     relativeDay: relativeDay(day, today),
     /** Rattrapage J-1 : déclaré le lendemain du jour auquel il est rattaché. */
     catchUp: isCatchUp(day, localDay(declaredAt, timezone)),
     /** Heure locale de la déclaration, « HH:MM ». */
     time: localTime(declaredAt, timezone),
-    declaredAt: declaredAt.getTime(),
+    declaredAt: at,
+    /** Mode actif à la déclaration (fusée, tortue) et facteur appliqué aux points. */
+    mode,
+    pointsFactor: factorAt(modifiers, at),
   }
 }
 
@@ -115,10 +132,11 @@ export const listPendingCompletions = createServerFn({ method: 'GET' }).handler(
     )
     .orderBy(asc(completion.declaredAt), asc(completion.id))
     .all()
+  const modifiers = await loadModifiersFor(rows.map((r) => r.childId))
   return {
     today,
     gains: home.settings.gains,
-    items: rows.map((row) => toView(row, home.timezone, today)),
+    items: rows.map((row) => toView(row, home.timezone, today, modifiers.get(row.childId) ?? [])),
   }
 })
 
@@ -138,8 +156,9 @@ export const getCompletionForValidation = createServerFn({ method: 'GET' })
     const home = await loadHousehold(householdId)
     const today = localDay(new Date(), home.timezone)
     const row = await findCompletion(householdId, data.completionId)
+    const modifiers = await loadModifiersFor([row.childId])
     return {
-      ...toView(row, home.timezone, today),
+      ...toView(row, home.timezone, today, modifiers.get(row.childId) ?? []),
       gains: home.settings.gains,
       status: row.status,
       difficulty: isDifficulty(row.difficulty) ? row.difficulty : null,
@@ -187,10 +206,9 @@ export const validateCompletion = createServerFn({ method: 'POST' })
     const { user: parent, householdId } = await requireParent()
     const row = await findCompletion(householdId, data.completionId)
     if (row.status !== 'pending') throw new Error(AppError.completionAlreadyHandled)
-    const effective = effectiveDifficulty(
-      row.challengeId === null ? null : row.challengeDifficulty,
-      data.difficulty,
-    )
+    const fixed =
+      row.flashId !== null ? row.flashDifficulty : row.challengeId === null ? null : row.challengeDifficulty
+    const effective = effectiveDifficulty(fixed, data.difficulty)
     if (!effective.ok) throw new Error(AppError.validationDifficultyRequired)
     await settle(row.id, row.childId, {
       status: 'validated',

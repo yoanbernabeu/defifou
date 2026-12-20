@@ -2,22 +2,27 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { BrandBand } from '#/components/brand-band'
+import { BoostBanners } from '#/components/child/boost-banner'
+import { Celebrations } from '#/components/child/celebration'
 import { ChallengeCard, ImprovisedCard } from '#/components/child/challenge-card'
 import { childErrorMessage, isDeviceRequired } from '#/components/child/child-errors'
+import { FlashCards } from '#/components/child/flash-cards'
 import { GiftCards } from '#/components/child/gift-cards'
 import { ImprovisedDialog } from '#/components/child/improvised-dialog'
+import { NextRewards } from '#/components/child/next-rewards'
 import { NotMyDevice } from '#/components/child/not-my-device'
 import { ProgressPanel } from '#/components/child/progress-panel'
 import { ScreenTimeControls } from '#/components/child/screen-time'
 import { Illustration } from '#/components/illustration'
 import { Button } from '#/components/ui/button'
+import type { ServerClock } from '#/components/use-countdown'
 import { deviceSessionQuery } from '#/lib/queries'
 import type { ChildDayTab } from '#/lib/schemas'
 import { screenTimeQuery } from '#/lib/screen-queries'
 import { type ChildToday, childTodayKey, childTodayQuery } from '#/lib/today-queries'
 import { cn } from '#/lib/utils'
 import { m } from '#/paraglide/messages'
-import { declareImprovised } from '#/server/today'
+import { declareChallenge, declareImprovised } from '#/server/today'
 
 interface Search {
   /** `?jour=hier` : onglet de rattrapage de la veille. */
@@ -114,7 +119,7 @@ function AllDone() {
   )
 }
 
-function DayContent({ data }: { data: ChildToday }) {
+function DayContent({ data, clock }: { data: ChildToday; clock: ServerClock }) {
   const queryClient = useQueryClient()
   const [improvOpen, setImprovOpen] = useState(false)
   const yesterday = data.tab === 'yesterday'
@@ -122,8 +127,11 @@ function DayContent({ data }: { data: ChildToday }) {
   const done = data.challenges.filter((c) => c.status === 'pending' || c.status === 'validated').length
 
   const improvise = useMutation({
-    mutationFn: (values: { title: string; emoji: string }) =>
-      declareImprovised({ data: { ...values, day: data.day } }),
+    // Un défi à lui choisi dans la liste est déclaré tel quel ; sinon, c'est un improvisé.
+    mutationFn: (values: { title: string; emoji: string; challengeId: string | null }) =>
+      values.challengeId
+        ? declareChallenge({ data: { challengeId: values.challengeId, day: data.day } })
+        : declareImprovised({ data: { title: values.title, emoji: values.emoji, day: data.day } }),
     onSuccess: async () => {
       setImprovOpen(false)
       await queryClient.invalidateQueries({ queryKey: childTodayKey })
@@ -149,6 +157,8 @@ function DayContent({ data }: { data: ChildToday }) {
       )}
       {total > 0 && done === total && <AllDone />}
 
+      {!yesterday && <FlashCards flashes={data.flashes} clock={clock} />}
+
       <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
         {total === 0 && <EmptyState yesterday={yesterday} />}
         {data.challenges.map((item, index) => (
@@ -168,6 +178,7 @@ function DayContent({ data }: { data: ChildToday }) {
       <ImprovisedDialog
         open={improvOpen}
         yesterday={yesterday}
+        declarable={data.challenges.filter((c) => c.status === 'todo' || c.status === 'refused')}
         pending={improvise.isPending}
         error={improvise.isError ? childErrorMessage(improvise.error) : null}
         onSubmit={(values) => improvise.mutate(values)}
@@ -180,7 +191,7 @@ function DayContent({ data }: { data: ChildToday }) {
 function ChildTodayScreen() {
   const { child } = Route.useRouteContext()
   const { tab } = Route.useLoaderDeps()
-  const { data, error, refetch, isRefetching } = useQuery(childTodayQuery(tab))
+  const { data, dataUpdatedAt, error, refetch, isRefetching } = useQuery(childTodayQuery(tab))
   const screen = useQuery(screenTimeQuery)
   const queryClient = useQueryClient()
   const router = useRouter()
@@ -211,6 +222,7 @@ function ChildTodayScreen() {
           {data && (
             <ProgressPanel progress={data.progress} screenBalance={screen.data?.balance}>
               {screen.data && <ScreenTimeControls screen={screen.data} fetchedAt={screen.dataUpdatedAt} />}
+              <NextRewards rewards={data.nextRewards} level={data.progress.level} />
             </ProgressPanel>
           )}
           <Illustration name="wave" className="mx-auto mt-auto hidden w-44 lg:block xl:w-52" />
@@ -219,10 +231,17 @@ function ChildTodayScreen() {
 
       <div className="sheet px-4 pt-6 pb-8 sm:px-6 md:px-8 lg:mt-0 lg:rounded-none lg:px-10 lg:pt-10">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 lg:max-w-6xl">
+          {data && (
+            <BoostBanners boosts={data.boosts} clock={{ serverNow: data.now, receivedAt: dataUpdatedAt }} />
+          )}
           {data && data.gifts.length > 0 && <GiftCards gifts={data.gifts} />}
           <DayTabs tab={tab} />
           {data ? (
-            <DayContent key={data.day} data={data} />
+            <DayContent
+              key={data.day}
+              data={data}
+              clock={{ serverNow: data.now, receivedAt: dataUpdatedAt }}
+            />
           ) : (
             <div className="flex flex-col items-center gap-4 rounded-3xl bg-nuage p-8 text-center toy-shadow">
               <p role="alert" className="text-lg font-semibold">
@@ -240,6 +259,7 @@ function ChildTodayScreen() {
           </footer>
         </div>
       </div>
+      <Celebrations />
     </main>
   )
 }

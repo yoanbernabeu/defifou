@@ -3,10 +3,11 @@
  * coups de pouce des parents et sessions de temps d'écran. Aucune autorisation ici : l'appelant
  * a déjà passé un guard et ne transmet que l'identifiant de l'enfant qu'il a obtenu.
  */
-import { and, desc, eq, isNull, or } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, or } from 'drizzle-orm'
+import type { BoostKind, PointModifier } from '#/core/boosts'
 import { type ScreenSessionLike, type ScreenTimeView, summarizeScreenTime } from '#/core/screen-sessions'
 import { getDb } from '#/db'
-import { circleBonus, screenSession, user } from '#/db/schema'
+import { boost, circleBonus, screenSession, user } from '#/db/schema'
 
 export interface BonusRow {
   id: string
@@ -69,4 +70,61 @@ export async function loadScreenTime(
 ): Promise<ScreenTimeView> {
   const sessions = await loadScreenSessions(childId, today)
   return summarizeScreenTime({ earned, sessions, today, now: Date.now() })
+}
+
+export interface BoostRow {
+  id: string
+  kind: BoostKind
+  reason: string | null
+  startsAt: number
+  endsAt: number
+  /** Prénom du parent qui l'a lancé, ou `null` (compte supprimé). */
+  parentName: string | null
+}
+
+/** Tous les modes fusée et tortue d'un enfant (nécessaires au calcul des points), du plus récent au plus ancien. */
+export async function loadBoosts(childId: string): Promise<BoostRow[]> {
+  const rows = await getDb()
+    .select({
+      id: boost.id,
+      kind: boost.kind,
+      reason: boost.reason,
+      startsAt: boost.startsAt,
+      endsAt: boost.endsAt,
+      parentName: user.name,
+    })
+    .from(boost)
+    .leftJoin(user, eq(user.id, boost.createdBy))
+    .where(eq(boost.childId, childId))
+    .orderBy(desc(boost.startsAt))
+    .all()
+  return rows.map((r) => ({ ...r, startsAt: r.startsAt.getTime(), endsAt: r.endsAt.getTime() }))
+}
+
+/** Vue sérialisable d'un mode en cours, pour l'enfant comme pour le parent. */
+/** Modes (fusée, tortue) de plusieurs enfants, pour multiplier les points de leurs défis. */
+export async function loadModifiersFor(childIds: readonly string[]): Promise<Map<string, PointModifier[]>> {
+  const byChild = new Map<string, PointModifier[]>()
+  if (childIds.length === 0) return byChild
+  const rows = await getDb()
+    .select({ childId: boost.childId, kind: boost.kind, startsAt: boost.startsAt, endsAt: boost.endsAt })
+    .from(boost)
+    .where(inArray(boost.childId, [...new Set(childIds)]))
+    .all()
+  for (const r of rows) {
+    const list = byChild.get(r.childId) ?? []
+    list.push({ kind: r.kind, startsAt: r.startsAt.getTime(), endsAt: r.endsAt.getTime() })
+    byChild.set(r.childId, list)
+  }
+  return byChild
+}
+
+export function boostView(row: BoostRow) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    reason: row.reason,
+    endsAt: row.endsAt,
+    parentName: row.parentName,
+  }
 }

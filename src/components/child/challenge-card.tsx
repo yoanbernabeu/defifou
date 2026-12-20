@@ -67,6 +67,16 @@ function WeekCounter({ count, target }: { count: number; target: number }) {
   )
 }
 
+/** « Saisi par Papa » : un parent a déclaré ce défi à la place de l'enfant. */
+function DeclaredBy({ name }: { name: string }) {
+  return (
+    <p className="flex items-center gap-2 text-sm font-semibold text-encre/80">
+      <span aria-hidden="true">✍️</span>
+      {m.declared_by({ name })}
+    </p>
+  )
+}
+
 function ParentNote({ note }: { note: string }) {
   return (
     <p className="rounded-2xl bg-nuage/70 px-4 py-2 text-sm">
@@ -167,6 +177,7 @@ export function ChallengeCard({
       }
     >
       {item.status !== 'todo' && <StatusLine status={item.status} />}
+      {item.declaredByName && <DeclaredBy name={item.declaredByName} />}
       {item.parentNote && <ParentNote note={item.parentNote} />}
 
       {declare.isError && (
@@ -220,7 +231,7 @@ export function ChallengeCard({
   )
 }
 
-/** Carte d'un défi improvisé du jour (badge « Bonus »). */
+/** Carte d'un défi improvisé du jour (badge « Bonus »), ou d'un défi éclair pris (badge « Défi éclair »). */
 export function ImprovisedCard({ item }: { item: ChildTodayImprovised }) {
   return (
     <CardShell
@@ -229,12 +240,20 @@ export function ImprovisedCard({ item }: { item: ChildTodayImprovised }) {
       bubble={item.status === 'refused' ? 'bg-soleil-soft' : 'bg-nuage'}
       title={item.title}
       badge={
-        <span className="w-fit rounded-full bg-lilas px-3 py-0.5 text-sm font-bold text-nuage">
-          {m.today_improvised_badge()}
-        </span>
+        item.flash ? (
+          <span className="w-fit rounded-full bg-encre px-3 py-0.5 text-sm font-bold text-nuage">
+            <span aria-hidden="true">⚡ </span>
+            {m.flash_badge()}
+          </span>
+        ) : (
+          <span className="w-fit rounded-full bg-lilas px-3 py-0.5 text-sm font-bold text-nuage">
+            {m.today_improvised_badge()}
+          </span>
+        )
       }
     >
       <StatusLine status={item.status} />
+      {item.declaredByName && <DeclaredBy name={item.declaredByName} />}
       {item.parentNote && <ParentNote note={item.parentNote} />}
     </CardShell>
   )

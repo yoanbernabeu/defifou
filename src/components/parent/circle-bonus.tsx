@@ -52,23 +52,15 @@ function dayLabel(day: string, today: string): string {
 }
 
 /**
- * Page progression : « Donner un coup de pouce » (cercles offerts à la main) et liste des
- * coups de pouce récents, annulables. Deux colonnes dès la tablette.
+ * « Donner un coup de pouce » (cercles offerts à la main) et coups de pouce récents, annulables.
+ * Affiché dans une fenêtre d'action : le titre est porté par la fenêtre.
  */
-export function CircleBonusSection(props: Props) {
+export function CircleBonusPanel(props: Props) {
   return (
-    <section aria-labelledby="bonus-title" className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <h2 id="bonus-title" className="text-xl font-semibold">
-          {m.bonus_section_title()}
-        </h2>
-        <p className="text-sm text-muted-foreground">{m.bonus_section_hint({ name: props.childName })}</p>
-      </div>
-      <div className="grid items-start gap-4 md:grid-cols-2">
-        <BonusForm {...props} />
-        <RecentBonuses {...props} />
-      </div>
-    </section>
+    <>
+      <BonusForm {...props} />
+      <RecentBonuses {...props} />
+    </>
   )
 }
 
