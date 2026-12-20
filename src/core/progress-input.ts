@@ -1,3 +1,4 @@
+import type { PointModifier } from './boosts'
 import {
   type CircleBonus,
   computeProgress,
@@ -20,6 +21,8 @@ export interface CompletionRow {
   day: string
   status: string
   difficulty: number | null
+  /** Instant de la déclaration : nécessaire aux modes fusée et tortue (facultatif). */
+  declaredAt?: Date | number | null
 }
 
 /** Ligne `milestone_reward` minimale. */
@@ -79,6 +82,35 @@ export interface ProgressSummary {
   /** Les `TIMELINE_DAYS` derniers jours, du plus ancien à aujourd'hui. */
   timeline: SparkPoint[]
   rewards: RewardView[]
+  /** Prochaines récompenses à débloquer (au plus `NEXT_REWARDS`), avec les cercles restants. */
+  nextRewards: NextReward[]
+}
+
+export interface NextReward {
+  id: string
+  circle: number
+  label: string
+  /** Cercles restant à gagner pour la débloquer (au moins 1). */
+  remaining: number
+}
+
+/** Nombre de prochaines récompenses montrées à l'enfant. */
+export const NEXT_REWARDS = 2
+
+/**
+ * Prochaines récompenses : les paliers pas encore atteints, du plus proche au plus lointain.
+ * Une récompense se débloque quand le cercle est atteint pour la première fois.
+ */
+export function nextRewards(
+  rewards: readonly RewardView[],
+  level: number,
+  limit = NEXT_REWARDS,
+): NextReward[] {
+  return rewards
+    .filter((r) => r.status === 'locked')
+    .sort((a, b) => a.circle - b.circle)
+    .slice(0, limit)
+    .map((r) => ({ id: r.id, circle: r.circle, label: r.label, remaining: Math.max(1, r.circle - level) }))
 }
 
 export const TIMELINE_DAYS = 90
@@ -92,7 +124,12 @@ export function toValidatedCompletions(rows: readonly CompletionRow[]): Validate
   const result: ValidatedCompletion[] = []
   for (const row of rows) {
     if (row.status !== 'validated' || !isDifficulty(row.difficulty)) continue
-    result.push({ day: row.day, difficulty: row.difficulty })
+    const declaredAt = row.declaredAt instanceof Date ? row.declaredAt.getTime() : row.declaredAt
+    result.push(
+      declaredAt === null || declaredAt === undefined
+        ? { day: row.day, difficulty: row.difficulty }
+        : { day: row.day, difficulty: row.difficulty, declaredAt },
+    )
   }
   return result
 }
@@ -104,6 +141,8 @@ export function buildProgressInput(params: {
   today: string
   /** Coups de pouce des parents (lignes `circle_bonus`). */
   bonuses?: readonly CircleBonus[]
+  /** Modes fusée et tortue (lignes `boost`). */
+  modifiers?: readonly PointModifier[]
 }): ProgressInput {
   return {
     settings: params.settings,
@@ -111,6 +150,7 @@ export function buildProgressInput(params: {
     milestoneCircles: params.rewards.map((r) => r.circle),
     today: params.today,
     bonuses: params.bonuses?.map((b) => ({ day: b.day, points: b.points })) ?? [],
+    modifiers: params.modifiers?.map((b) => ({ kind: b.kind, startsAt: b.startsAt, endsAt: b.endsAt })) ?? [],
   }
 }
 
@@ -163,6 +203,7 @@ export function summarizeProgress(params: {
   rewards: readonly RewardRow[]
   today: string
   bonuses?: readonly CircleBonus[]
+  modifiers?: readonly PointModifier[]
 }): ProgressSummary {
   const settings = resolveSettings(params.settingsOverrides)
   const { today } = params
@@ -172,11 +213,13 @@ export function summarizeProgress(params: {
     rewards: params.rewards,
     today,
     bonuses: params.bonuses,
+    modifiers: params.modifiers,
   })
   const progress = computeProgress(input)
 
   const todayDifficulties = input.completions.filter((c) => c.day === today).map((c) => c.difficulty)
   const next = RANKS[progress.rank.index + 1]
+  const rewards = rewardViews(params.rewards, progress.unlockedMilestones)
 
   return {
     today,
@@ -196,6 +239,7 @@ export function summarizeProgress(params: {
     screenMinutesToday: screenTimeForDay(todayDifficulties, settings),
     validatedCount: input.completions.filter((c) => c.day <= today).length,
     timeline: recentTimeline(progress, today),
-    rewards: rewardViews(params.rewards, progress.unlockedMilestones),
+    rewards,
+    nextRewards: nextRewards(rewards, progress.level),
   }
 }

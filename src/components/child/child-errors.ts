@@ -9,6 +9,8 @@ const CHILD_CODES = new Set<string>([
   AppError.deviceRequired,
   AppError.screenNotEnough,
   AppError.screenAlreadyRunning,
+  AppError.flashTaken,
+  AppError.flashExpired,
 ])
 
 /** Message d'erreur écrit pour l'enfant (jamais un message technique ou destiné au parent). */

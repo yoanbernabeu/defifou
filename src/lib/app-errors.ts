@@ -26,6 +26,9 @@ export const AppError = {
   declareUnavailable: 'DECLARE_UNAVAILABLE',
   screenNotEnough: 'SCREEN_NOT_ENOUGH',
   screenAlreadyRunning: 'SCREEN_ALREADY_RUNNING',
+  flashTaken: 'FLASH_TAKEN',
+  flashExpired: 'FLASH_EXPIRED',
+  boostOtherActive: 'BOOST_OTHER_ACTIVE',
 } as const
 
 export type AppErrorCode = (typeof AppError)[keyof typeof AppError]
@@ -85,6 +88,12 @@ export function errorMessage(error: unknown): string {
       return m.screen_error_not_enough()
     case AppError.screenAlreadyRunning:
       return m.screen_error_running()
+    case AppError.flashTaken:
+      return m.flash_error_taken()
+    case AppError.flashExpired:
+      return m.flash_error_expired()
+    case AppError.boostOtherActive:
+      return m.boost_error_other_active()
     default:
       return m.parent_error_generic()
   }

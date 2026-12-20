@@ -1,3 +1,4 @@
+import { boostedPoints, factorAt, type PointModifier } from './boosts'
 import { eachDay } from './days'
 import { progressToNextRank, type Rank, rankFor } from './ranks'
 import { type Difficulty, type HouseholdSettings, MAX_CIRCLE } from './settings'
@@ -17,6 +18,8 @@ export interface ValidatedCompletion {
   /** Jour de la déclaration (pas de la validation), `YYYY-MM-DD`. */
   day: string
   difficulty: Difficulty
+  /** Instant de la déclaration (ms) : sert à appliquer les modes fusée et tortue. */
+  declaredAt?: number
 }
 
 /** Coup de pouce d'un parent : des points offerts un jour donné. */
@@ -37,6 +40,8 @@ export interface ProgressInput {
   today: string
   /** Coups de pouce des parents (facultatif). */
   bonuses?: CircleBonus[]
+  /** Modes fusée (×2) et tortue (×½) : appliqués aux défis selon leur `declaredAt` (facultatif). */
+  modifiers?: PointModifier[]
 }
 
 export interface TimelineEntry {
@@ -117,10 +122,14 @@ export function computeProgress(input: ProgressInput): Progress {
   const toCircles = (points: number) => Math.floor(points / ppc)
 
   // Gains (en points) par jour ; les completions postérieures à aujourd'hui sont ignorées.
+  // Les modes fusée et tortue ne touchent que ces gains, selon l'instant de la déclaration.
+  const modifiers = input.modifiers ?? []
   const gainsByDay = new Map<string, number>()
   for (const c of input.completions) {
     if (c.day > today) continue
-    gainsByDay.set(c.day, (gainsByDay.get(c.day) ?? 0) + settings.gains[c.difficulty])
+    const base = settings.gains[c.difficulty]
+    const gain = c.declaredAt === undefined ? base : boostedPoints(base, factorAt(modifiers, c.declaredAt))
+    gainsByDay.set(c.day, (gainsByDay.get(c.day) ?? 0) + gain)
   }
 
   // Coups de pouce (en points) par jour ; ceux postérieurs à aujourd'hui sont ignorés.

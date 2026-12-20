@@ -14,7 +14,7 @@ import { localDay } from '#/core/days'
 import { resolveSettings } from '#/core/settings'
 import { effectiveDifficulty, isCatchUp, isDifficulty, localTime, relativeDay } from '#/core/validation'
 import { getDb } from '#/db'
-import { challenge, child, completion, household, user } from '#/db/schema'
+import { challenge, child, completion, flashChallenge, household, user } from '#/db/schema'
 import { AppError } from '#/lib/app-errors'
 import { completionIdSchema, refuseCompletionSchema, validateCompletionSchema } from '#/lib/schemas'
 import { requireParent } from '#/server/guards'
@@ -30,6 +30,8 @@ function selectCompletions() {
     challengeTitle: challenge.title,
     challengeEmoji: challenge.emoji,
     challengeDifficulty: challenge.difficulty,
+    flashId: completion.flashId,
+    flashDifficulty: flashChallenge.difficulty,
     improvisedTitle: completion.improvisedTitle,
     improvisedEmoji: completion.improvisedEmoji,
     day: completion.day,
@@ -45,6 +47,7 @@ function selectCompletions() {
     .from(completion)
     .innerJoin(child, eq(child.id, completion.childId))
     .leftJoin(challenge, eq(challenge.id, completion.challengeId))
+    .leftJoin(flashChallenge, eq(flashChallenge.id, completion.flashId))
     .leftJoin(handler, eq(handler.id, completion.validatedBy))
 }
 
@@ -61,6 +64,8 @@ interface CompletionRow {
   challengeTitle: string | null
   challengeEmoji: string | null
   challengeDifficulty: number | null
+  flashId: string | null
+  flashDifficulty: number | null
   improvisedTitle: string | null
   improvisedEmoji: string | null
   day: string
@@ -85,15 +90,20 @@ async function loadHousehold(householdId: string) {
 /** Vue d'une completion pour l'écran parent : titre et emoji du défi ou de l'improvisé, jour, heure. */
 function toView(row: CompletionRow, timezone: string, today: string) {
   const { declaredAt, day } = row
-  const improvised = row.challengeId === null
+  const flash = row.flashId !== null
+  const improvised = row.challengeId === null && !flash
+  const difficulty = flash ? row.flashDifficulty : row.challengeDifficulty
   return {
     id: row.id,
     child: { id: row.childId, name: row.childName, avatar: row.childAvatar },
-    title: (improvised ? row.improvisedTitle : row.challengeTitle) ?? '',
-    emoji: (improvised ? row.improvisedEmoji : row.challengeEmoji) ?? '⭐',
+    // Improvisé ou défi éclair : titre et emoji sont copiés dans la completion.
+    title: (row.challengeId === null ? row.improvisedTitle : row.challengeTitle) ?? '',
+    emoji: (row.challengeId === null ? row.improvisedEmoji : row.challengeEmoji) ?? '⭐',
     improvised,
+    /** Défi éclair : titre et emoji copiés dans la completion, difficulté fixée au lancement. */
+    flash,
     /** Difficulté du défi (null pour un improvisé : le parent la choisit). */
-    challengeDifficulty: isDifficulty(row.challengeDifficulty) ? row.challengeDifficulty : null,
+    challengeDifficulty: isDifficulty(difficulty) ? difficulty : null,
     day,
     relativeDay: relativeDay(day, today),
     /** Rattrapage J-1 : déclaré le lendemain du jour auquel il est rattaché. */
@@ -187,10 +197,9 @@ export const validateCompletion = createServerFn({ method: 'POST' })
     const { user: parent, householdId } = await requireParent()
     const row = await findCompletion(householdId, data.completionId)
     if (row.status !== 'pending') throw new Error(AppError.completionAlreadyHandled)
-    const effective = effectiveDifficulty(
-      row.challengeId === null ? null : row.challengeDifficulty,
-      data.difficulty,
-    )
+    const fixed =
+      row.flashId !== null ? row.flashDifficulty : row.challengeId === null ? null : row.challengeDifficulty
+    const effective = effectiveDifficulty(fixed, data.difficulty)
     if (!effective.ok) throw new Error(AppError.validationDifficultyRequired)
     await settle(row.id, row.childId, {
       status: 'validated',

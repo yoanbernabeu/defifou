@@ -89,6 +89,8 @@ export function ValidationQueue() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['completions'] })
   const settle = (id: string, value: Settled) => {
     setSettled((s) => ({ ...s, [id]: value }))
+    // Un défi éclair validé ou refusé change d'état (badge « En cours », carte de l'enfant).
+    void queryClient.invalidateQueries({ queryKey: ['flashes'] })
     if (value.kind !== 'handled')
       timers.current.push(window.setTimeout(() => void refresh(), SETTLED_DELAY_MS))
   }
